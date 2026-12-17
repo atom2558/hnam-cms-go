@@ -24,6 +24,17 @@
     article p, article h2, article li { white-space: pre-wrap; }
     article p:empty { min-height: 1em; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+    {{if and .Article (not .Preview)}}
+    @media print {
+      :root { background: #fff; color: #000; font-size: 11pt; }
+      body { max-width: none; margin: 0; padding: 0; }
+      .skip-link, body > header { display: none; }
+      h1 { margin-top: 0; font-size: 24pt; }
+      h1, h2 { break-after: avoid; }
+      time, article a { color: inherit; }
+      article a::after { content: " (" attr(href) ")"; font-size: .9em; overflow-wrap: anywhere; }
+    }
+    {{end}}
   </style>
 </head>
 <body>
