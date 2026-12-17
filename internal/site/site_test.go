@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -307,4 +308,66 @@ func TestPublicRoutesCacheHeadersAndHEAD(t *testing.T) {
 			t.Fatalf("HEAD Content-Length = %d, want GET Content-Length %d", response.ContentLength, getContentLength)
 		}
 	})
+}
+
+// Go’s GET route patterns intentionally allow HEAD but reject write methods.
+func TestPublicRoutesRejectMutatingMethods(t *testing.T) {
+	ctx := t.Context()
+	store, err := content.Open(ctx, filepath.Join(t.TempDir(), "cms.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	const slug = "public-methods"
+	if err := store.CreateDraft(ctx, slug, "A published article", "Original article body."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Publish(ctx, slug); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.GetHistory(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftsBefore, err := store.ListDrafts(ctx, "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(site.New(store))
+	t.Cleanup(server.Close)
+	for _, path := range []string{"/", "/articles/" + slug} {
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+			t.Run(method+" "+path, func(t *testing.T) {
+				response, body := realRequest(t, server, method, path)
+				if response.StatusCode != http.StatusMethodNotAllowed {
+					t.Fatalf("status = %d, want 405; body = %s", response.StatusCode, body)
+				}
+				allow := strings.Split(response.Header.Get("Allow"), ",")
+				methods := make(map[string]bool, len(allow))
+				for _, allowed := range allow {
+					methods[strings.TrimSpace(allowed)] = true
+				}
+				if len(methods) != 2 || !methods[http.MethodGet] || !methods[http.MethodHead] {
+					t.Fatalf("Allow = %q, want only GET and HEAD", response.Header.Get("Allow"))
+				}
+			})
+		}
+	}
+
+	after, err := store.GetHistory(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("rejected requests changed the article history")
+	}
+	draftsAfter, err := store.ListDrafts(ctx, "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(draftsAfter, draftsBefore) {
+		t.Fatal("rejected requests changed the article listing")
+	}
 }
